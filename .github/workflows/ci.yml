@@ -1,0 +1,39 @@
+name: CI Testing Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    # 1. Create a dummy .env file so Docker Compose doesn't throw a missing file warning
+    - name: Create CI .env File
+      run: |
+        echo "APP_ENV=ci" > .env
+        echo "LOG_LEVEL=DEBUG" >> .env
+        echo "OLLAMA_HOST=http://ollama_development_service:11434" >> .env
+
+    # 2. Stand up your Docker Compose stack (Ollama + App)
+    - name: Start Docker Compose Stack
+      run: docker compose up -d --build
+
+    # 3. CRITICAL: Wait for Ollama to pull its models or pass its health check
+    # Without this, pytest might execute before the Ollama engine is fully responsive
+    - name: Wait for Services to be Healthy
+      run: |
+        echo "Waiting for agent-api healthcheck..."
+        docker compose exec -T agent-api timeout 60s bash -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health)" == "200" ]; do sleep 2; done'
+
+    # 4. Run your test suite
+    # Note: We use 'run' instead of 'exec' here because it cleanly handles the entrypoint 
+    # and isolation environment inside GitHub's runner logs.
+    - name: Run Pytest in Container
+      run: docker compose run --rm agent-api .venv/bin/uv run pytest tests -v
