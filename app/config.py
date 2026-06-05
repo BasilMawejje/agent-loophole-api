@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # LangSmith
     langsmith_tracing_v2: bool = False
     langsmith_api_key: str = ""
-    langsmith_project: str = "production-api"
+    langsmith_project: str = "agent-loophole-api"
     
     
     # Application
