@@ -30,10 +30,18 @@ jobs:
     - name: Wait for Services to be Healthy
       run: |
         echo "Waiting for agent-api healthcheck..."
-        docker compose exec -T agent-api timeout 60s bash -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health)" == "200" ]; do sleep 2; done'
+        timeout 60s bash -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health)" == "200" ]; do sleep 2; done' || {
+          echo "Health check failed. Container logs:"
+          docker compose logs agent-api
+          exit 1
+        }
 
     # 4. Run your test suite
     # Note: We use 'run' instead of 'exec' here because it cleanly handles the entrypoint 
     # and isolation environment inside GitHub's runner logs.
     - name: Run Pytest in Container
-      run: docker compose run --rm agent-api .venv/bin/uv run pytest tests -v
+      run: |
+        docker compose run --rm -v ${{ github.workspace }}:/app agent-api bash -c "
+          pip install pytest langsmith && 
+          python -m pytest tests -v
+        "
