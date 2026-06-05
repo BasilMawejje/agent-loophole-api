@@ -45,7 +45,7 @@ class ProductionAgent:
             temperature=0,
             timeout=30,
             max_retries=0,  # We handle retries ourselves
-            base_url="http://ollama:11434"
+            base_url="http://ollama_development_service:11434"
             # api_key=settings.openai_api_key,
         )
         self.fallback_llm = ChatOllama(
