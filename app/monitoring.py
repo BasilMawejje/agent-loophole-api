@@ -29,7 +29,7 @@ class JSONFormatter(logging.Formatter):
             log_obj.update(record.extra_data)
         return json.dumps(log_obj)
     
-def get_logger(name: str = "production-api") -> logging.Logger:
+def get_logger(name: str = "agent-loophole-api") -> logging.Logger:
     """Create a structured JSON logger."""
     logger = logging.getLogger(name)
 
