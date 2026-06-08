@@ -1,20 +1,23 @@
-# Simple Agent Template
+# Production LangGraph API
 
-Minimal deployment template for a LangChain agent built with `create_agent(...)`.
+Production-Ready FastAPI + LangGraph Application built for secure, resilient, and observable agent deployments.
 
 ## What this template gives you
 
-- A deployable LangGraph entrypoint at `src/simple_agent/graph.py`.
-- Two small tools (`utc_now`, `calculator`) for predictable local behavior.
-- `langgraph.json` configured for LangSmith/LangGraph deployment.
-- A `uv`-managed local workflow with a small `Makefile` wrapper and starter tests.
+- A deployable FastAPI entrypoint at `main.py` using modern async lifecycle management.
+- Integrated security pipeline (input sanitization, PII masking, output validation).
+- Response caching layer with automated TTL management to reduce LLM costs.
+- Rate limiting protection (`slowapi`) configured per endpoint.
+- Production agent invocation wrapper with structured logging, request timing profiling, and custom telemetry metrics (`/metrics`).
+- Native LangSmith tracing support via `@traceable` hooks.
+- Container infrastructure controls wired into a local `Makefile`.
 
 ## Quickstart
 
 1. Sync the project with `uv`:
 
 ```bash
-uv sync --dev
+uv sync
 ```
 
 2. Configure environment:
@@ -26,35 +29,29 @@ cp .env.example .env
 3. Run locally:
 
 ```bash
-uv run langgraph dev
+make up
 ```
 
-Optional `make` wrappers:
+Optional `make` wrappers for infrastructure management:
 
 ```bash
-make dev
-make run
+make down
 ```
 
-## Tests and lint
+## Tests
 
 ```bash
 make test
-make integration-tests
-make lint
-make format
 ```
-
-Integration tests are skipped unless `ANTHROPIC_API_KEY` is set.
 
 ## Deploy to LangSmith
 
 1. Push this template to a Git repository.
 2. In LangSmith, create a new Deployment from that repo.
-3. Set required environment variables (`ANTHROPIC_API_KEY`, optionally `LANGSMITH_API_KEY`).
-4. Deploy using `langgraph.json` defaults.
+3. Set required environment variables (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, etc.).
 
 ## Reference docs
 
+- FastAPI Documentation: https://fastapi.tiangolo.com/
 - LangChain quickstart: https://docs.langchain.com/oss/python/langchain/quickstart
 - LangChain deployment: https://docs.langchain.com/oss/python/langchain/deploy
