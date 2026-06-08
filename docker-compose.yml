@@ -4,6 +4,8 @@ services:
   ollama:
     image: ollama/ollama:latest
     container_name: ollama_development_service
+    ports:
+      - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
@@ -11,6 +13,26 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  ollama-model-puller:
+    image: ollama/ollama:latest
+    container_name: ollama_model_puller
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=http://ollama_development_service:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: /bin/sh
+    command: >
+      -c "
+      echo 'Waiting for Ollama server to respond...';
+      while ! ollama list > /dev/null 2>&1; do
+        sleep 1;
+      done;
+      echo 'Ollama server is up! Pulling model...';
+      ollama pull gemma3:1b
+      "
   agent-api:
     build: .
     ports:
@@ -27,6 +49,8 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
+      ollama-model-puller:
+        condition: service_completed_successfully
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:8000/health']
       interval: 30s
