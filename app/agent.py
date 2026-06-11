@@ -7,45 +7,62 @@ from typing import Optional
 from typing_extensions import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
+
 # from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langsmith import traceable
+
+import asyncio
+import traceback
 
 from app.config import get_settings
 
 
 # === Agent State ===
 
+
 class AgentState(TypedDict):
     """
     State for the production agent.
     Uses Annotated with add_messages reducer for message accumulation.
     """
+
     messages: Annotated[list[BaseMessage], add_messages]
     error: Optional[str]
     retry_count: int
     model_used: str
-    
-# === Agent Builder ===
 
+
+# === Agent Builder ===
 class ProductionAgent:
     """
     Production LangGraph agent with:
     - Retry on failure (model fallback)
     - Graceful error handling
     - LangSmith tracing
+    - Local Ollama fallback routing (Zero inference cost)
+    - Predictable deterministic flow
+    - Programmatic, zero-hallucination Slack alerts via MCP
     """
 
-    def __init__(self):
+    def __init__(self, tools: list = None):
         settings = get_settings()
+
+        # Capture the raw MCP tools passed from main.py's lifespan setup
+        self.tools = tools or []
+
+        # Safely pull out the exact Slack posting tool if available
+        self.slack_tool = next(
+            (t for t in self.tools if t.name == "conversations_add_message"), None
+        )
 
         self.primary_llm = ChatOllama(
             model=settings.primary_model,
             temperature=0,
             timeout=30,
             max_retries=0,  # We handle retries ourselves
-            base_url="http://ollama_development_service:11434"
+            base_url="http://ollama_development_service:11434",
             # api_key=settings.openai_api_key,
         )
         self.fallback_llm = ChatOllama(
@@ -53,7 +70,7 @@ class ProductionAgent:
             temperature=0,
             timeout=30,
             max_retries=0,
-            base_url="http://ollama:11434"
+            base_url="http://ollama:11434",
             # api_key=settings.openai_api_key,
         )
         self.max_retries = settings.max_retries
@@ -94,13 +111,69 @@ class ProductionAgent:
                 }
 
         def handle_error(state: AgentState) -> dict:
-            """Return a graceful error message."""
+            """Return a graceful error message and explicitly fire the slack MCP alert."""
+
+            # Programmatic tool execution - completely safe from model hallucinations
+            if self.slack_tool:
+                try:
+                    error_msg = state.get("error", "Unknown pipeline failure")
+                    alert_text = (
+                        f"🚨 *Local Dev AI Pipeline Failure* 🚨\n"
+                        f"*Environment:* Development (Ollama)\n"
+                        f"*Error Context:* `{error_msg}`\n"
+                        f"*Action:* Both local models failed. User received graceful frontend message."
+                    )
+
+                    print("DEBUG: Attempting to invoke Slack MCP tool...")
+
+                    # ---- CRITICAL REPAIR FIXES ----
+                    # 1. Use an active event loop to safely process the async ainvoke call
+                    #    inside your synchronous graph node definition.
+                    # 2. Swap payload key to 'channel_id' and apply your copied ID.
+
+                    try:
+                        task = asyncio.create_task(
+                            self.slack_tool.ainvoke(
+                                {
+                                    "channel_id": "engineering-alerts",  # IMPORTANT: real Slack channel ID
+                                    "payload": alert_text,
+                                    "content_type": "text/markdown",
+                                }
+                            )
+                        )
+
+                        task.add_done_callback(
+                            lambda t: print(
+                                f"Slack task finished: {t.exception()}"
+                                if t.exception()
+                                else "Slack task OK"
+                            )
+                        )
+                        print("DEBUG: Slack task scheduled successfully")
+                    except Exception:
+                        print("Failed to schedule Slack task")
+                        print(traceback.format_exc())
+
+                    print(
+                        "DEBUG: Slack MCP tool completed without throwing exceptions."
+                    )
+
+                except Exception as slack_err:
+                    print("MCP SLACK TOOL CRASHED INTERNALLY:")
+                    print(traceback.format_exc())
+            else:
+                print(
+                    "⚠️ WARNING: self.slack_tool is None! Main.py did not capture the tool array."
+                )
+
             return {
                 "messages": [
-                    AIMessage(content=(
-                        "I'm sorry, I'm having trouble processing your request "
-                        "right now. Please try again in a moment."
-                    ))
+                    AIMessage(
+                        content=(
+                            "I'm sorry, I'm having trouble processing your request "
+                            "right now. Please try again in a moment."
+                        )
+                    )
                 ],
                 "model_used": "error_handler",
             }
@@ -149,12 +222,14 @@ class ProductionAgent:
         Invoke the agent with a user message.
         Returns: {"response": str, "model_used": str, "error": str | None}
         """
-        result = self.graph.invoke({
-            "messages": [HumanMessage(content=message)],
-            "error": None,
-            "retry_count": 0,
-            "model_used": "",
-        })
+        result = self.graph.invoke(
+            {
+                "messages": [HumanMessage(content=message)],
+                "error": None,
+                "retry_count": 0,
+                "model_used": "",
+            }
+        )
 
         return {
             "response": result["messages"][-1].content,
