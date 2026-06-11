@@ -11,6 +11,8 @@ Wires together:
 - Health checks
 """
 
+from datetime import datetime, timezone
+import socket
 import time
 import os
 from contextlib import asynccontextmanager
@@ -22,8 +24,6 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from langsmith import traceable
 from dotenv import load_dotenv
-
-from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from app.config import get_settings
 from app.models import (
@@ -38,6 +38,9 @@ from app.cache import ResponseCache
 from app.monitoring import get_logger, MetricsCollector, RequestTimer
 from app.agent import ProductionAgent
 
+from app.observability.notifier import Notifier
+from app.mcp_servers.alerts import init_mcp_servers
+
 load_dotenv()
 
 # === Global instances (initialized in lifespan) ===
@@ -45,7 +48,8 @@ security: SecurityPipeline = None
 cache: ResponseCache = None
 metrics: MetricsCollector = None
 agent: ProductionAgent = None
-mcp_client: MultiServerMCPClient = None
+notifier: Notifier = None
+mcp_clients = None
 logger = get_logger()
 
 
@@ -58,7 +62,7 @@ async def lifespan(app: FastAPI):
     Initialize all components on startup, clean up on shutdown.
     This is the modern FastAPI pattern (replaces @app.on_event).
     """
-    global security, cache, metrics, agent, mcp_client
+    global security, cache, metrics, agent, notifier, mcp_clients
 
     settings = get_settings()
 
@@ -74,43 +78,21 @@ async def lifespan(app: FastAPI):
     )
 
     # === Initialize & Spin Up Slack MCP Server ===
-    slack_tools = []
     try:
-        logger.info("Initializing Slack MCP Server...")
-        mcp_client = MultiServerMCPClient(
-            {
-                "slack": {
-                    "command": "npx",
-                    "args": ["-y", "slack-mcp-server"],
-                    "transport": "stdio",
-                    "env": {
-                        "PATH": os.environ.get("PATH", ""),
-                        "NPM_CONFIG_CACHE": "/home/appuser/.npm",
-                        "SLACK_MCP_XOXB_TOKEN": os.getenv("SLACK_MCP_XOXB_TOKEN", ""),
-                        "SLACK_MCP_CHANNELS_TYPES": "public_channel",
-                        # Force the server to index ONLY the channels the bot has been invited to,
-                        # preventing it from scanning the entire workspace and returning zero results.
-                        "SLACK_MCP_CHANNELS_FILTER": "internal",
-                        "SLACK_MCP_ADD_MESSAGE_TOOL": "true",
-                    },
-                }
-            }
-        )
-        # Discover and format all exposed Slack tools dynamically
-        slack_tools = await mcp_client.get_tools()
-        logger.info(
-            f"Successfully loaded {len(slack_tools)} tools from Slack MCP Server."
-        )
+        mcp_clients, tools = await init_mcp_servers(logger)
+        notifier = Notifier(tools)
     except Exception as mcp_err:
-        logger.error(f"Failed to connect to Slack MCP server: {mcp_err}")
-        slack_tools = []
+        logger.error(f"MCP init failed: {mcp_err}")
+        tools = []
+        mcp_clients = None
+        notifier = Notifier([])
 
     # Initialize components
     security = SecurityPipeline()
     cache = ResponseCache(ttl_seconds=settings.cache_ttl_seconds)
     metrics = MetricsCollector()
 
-    agent = ProductionAgent(tools=slack_tools)
+    agent = ProductionAgent(tools=tools)
 
     logger.info("All components initialized. Ready to serve requests.")
 
@@ -119,8 +101,8 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Shutting down...", extra={"extra_data": metrics.summary})
 
-    # === NEW: Gracefully stop the background MCP processes ===
-    if mcp_client:
+    # === Gracefully stop the background MCP processes ===
+    if mcp_clients:
         logger.info("Stopping background MCP processes...")
         # MultiServerMCPClient handles closing subprocesses when context is cleared/dropped
 
@@ -227,6 +209,14 @@ async def chat(request: Request, body: ChatRequest):
         # ---- Step 3: Invoke LangGraph Agent ----
         try:
             result = agent.invoke(cleaned_message)
+
+            events = result.get("events", [])
+            for event in events:
+                if notifier is not None and event.get("type") == "slack_alert":
+                    notifier.send_slack_async(
+                        channel="engineering-alerts",
+                        text=event["message"],
+                    )
         except Exception as e:
             logger.error(
                 f"Agent invocation failed: {e}",
@@ -237,7 +227,25 @@ async def chat(request: Request, body: ChatRequest):
                     }
                 },
             )
+
+            if notifier is not None:
+                notifier.send_slack_async(
+                    channel="engineering-alerts",
+                    text=(
+                        "🚨 *Agent Invocation Failed* 🚨\n"
+                        f"*Timestamp:* {datetime.now(timezone.utc).isoformat()}\n"
+                        f"*Environment:* {os.getenv('APP_ENV', 'unknown')}\n"
+                        f"*Service:* agent-api\n"
+                        f"*Host:* {socket.gethostname()}\n"
+                        f"*Thread ID:* {body.thread_id}\n"
+                        f"*Exception Type:* {type(e).__name__}\n"
+                        f"*Error:* `{str(e)}`\n"
+                        f"*User Message:* ```{cleaned_message[:500]}```"
+                    ),
+                )
+
             metrics.record_request(latency_ms=0, error=True)
+
             raise HTTPException(
                 status_code=500,
                 detail="An error occurred while processing your request.",

@@ -3,6 +3,7 @@ LangGraph Agent with Production Error Handling
 Retry logic, model fallback, and structured state management.
 """
 
+from datetime import datetime, timezone
 from typing import Optional
 from typing_extensions import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
@@ -12,9 +13,6 @@ from langgraph.graph.message import add_messages
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langsmith import traceable
-
-import asyncio
-import traceback
 
 from app.config import get_settings
 
@@ -32,6 +30,7 @@ class AgentState(TypedDict):
     error: Optional[str]
     retry_count: int
     model_used: str
+    events: list[dict]
 
 
 # === Agent Builder ===
@@ -49,20 +48,12 @@ class ProductionAgent:
     def __init__(self, tools: list = None):
         settings = get_settings()
 
-        # Capture the raw MCP tools passed from main.py's lifespan setup
-        self.tools = tools or []
-
-        # Safely pull out the exact Slack posting tool if available
-        self.slack_tool = next(
-            (t for t in self.tools if t.name == "conversations_add_message"), None
-        )
-
         self.primary_llm = ChatOllama(
             model=settings.primary_model,
             temperature=0,
             timeout=30,
             max_retries=0,  # We handle retries ourselves
-            base_url="http://ollama_development_service:11434",
+            base_url="http://ollama_development_service:114343",
             # api_key=settings.openai_api_key,
         )
         self.fallback_llm = ChatOllama(
@@ -70,7 +61,7 @@ class ProductionAgent:
             temperature=0,
             timeout=30,
             max_retries=0,
-            base_url="http://ollama:11434",
+            base_url="http://ollama_development_service:11434",
             # api_key=settings.openai_api_key,
         )
         self.max_retries = settings.max_retries
@@ -87,12 +78,14 @@ class ProductionAgent:
                     "messages": [response],
                     "error": None,
                     "model_used": "primary",
+                    "events": state.get("events", []),
                 }
             except Exception as e:
                 return {
                     "error": str(e),
                     "retry_count": state["retry_count"] + 1,
-                    "model_used": "",
+                    "model_used": "primary_failed",
+                    "events": state.get("events", []),
                 }
 
         def try_fallback(state: AgentState) -> dict:
@@ -103,68 +96,53 @@ class ProductionAgent:
                     "messages": [response],
                     "error": None,
                     "model_used": "fallback",
+                    "events": state.get("events", []),
                 }
             except Exception as e:
                 return {
                     "error": str(e),
-                    "model_used": "",
+                    "model_used": "fallback_failed",
+                    "events": state.get("events", []),
                 }
 
         def handle_error(state: AgentState) -> dict:
             """Return a graceful error message and explicitly fire the slack MCP alert."""
 
             # Programmatic tool execution - completely safe from model hallucinations
-            if self.slack_tool:
-                try:
-                    error_msg = state.get("error", "Unknown pipeline failure")
-                    alert_text = (
-                        f"🚨 *Local Dev AI Pipeline Failure* 🚨\n"
-                        f"*Environment:* Development (Ollama)\n"
-                        f"*Error Context:* `{error_msg}`\n"
-                        f"*Action:* Both local models failed. User received graceful frontend message."
-                    )
+            # (which could happen if we used ReAct pattern)
+            error_msg = state.get("error", "Unknown pipeline failure")
 
-                    print("DEBUG: Attempting to invoke Slack MCP tool...")
-
-                    # ---- CRITICAL REPAIR FIXES ----
-                    # 1. Use an active event loop to safely process the async ainvoke call
-                    #    inside your synchronous graph node definition.
-                    # 2. Swap payload key to 'channel_id' and apply your copied ID.
-
-                    try:
-                        task = asyncio.create_task(
-                            self.slack_tool.ainvoke(
-                                {
-                                    "channel_id": "engineering-alerts",  # IMPORTANT: real Slack channel ID
-                                    "payload": alert_text,
-                                    "content_type": "text/markdown",
-                                }
-                            )
-                        )
-
-                        task.add_done_callback(
-                            lambda t: print(
-                                f"Slack task finished: {t.exception()}"
-                                if t.exception()
-                                else "Slack task OK"
-                            )
-                        )
-                        print("DEBUG: Slack task scheduled successfully")
-                    except Exception:
-                        print("Failed to schedule Slack task")
-                        print(traceback.format_exc())
-
-                    print(
-                        "DEBUG: Slack MCP tool completed without throwing exceptions."
-                    )
-
-                except Exception as slack_err:
-                    print("MCP SLACK TOOL CRASHED INTERNALLY:")
-                    print(traceback.format_exc())
-            else:
-                print(
-                    "⚠️ WARNING: self.slack_tool is None! Main.py did not capture the tool array."
-                )
+            event = {
+                "type": "slack_alert",
+                "message": (
+                    "🚨 *AI PIPELINE INCIDENT* 🚨\n\n"
+                    f"*Environment:* Production (LangGraph Agent)\n"
+                    f"*Timestamp:* {datetime.now(timezone.utc).isoformat()}\n"
+                    f"*Stage:* Primary + fallback model execution failed\n\n"
+                    f"*Error Type:* `{type(error_msg).__name__ if isinstance(error_msg, Exception) else 'RuntimeError'}`\n"
+                    f"*Error Message:* `{str(error_msg)}`\n\n"
+                    "*Impact:* User request could not be completed\n"
+                    "*Recovery:* No automatic recovery succeeded (primary → fallback → error handler)\n\n"
+                    "*Likely Causes:*\n"
+                    "• LLM service unavailable (Ollama down or unreachable)\n"
+                    "• DNS resolution failure inside container network\n"
+                    "• Network timeout or misconfigured base_url\n"
+                    "• MCP tool failure during response handling\n\n"
+                    "*Next Steps:*\n"
+                    "1. Check Ollama container health\n"
+                    "2. Verify internal Docker DNS resolution\n"
+                    "3. Inspect recent deployments or config changes\n"
+                    "4. Check /metrics and logs for retry patterns\n"
+                ),
+                "level": "error",
+                "context": {
+                    "source": "agent",
+                    "error_raw": str(error_msg),
+                    "error_type": type(error_msg).__name__
+                    if isinstance(error_msg, Exception)
+                    else None,
+                },
+            }
 
             return {
                 "messages": [
@@ -176,10 +154,12 @@ class ProductionAgent:
                     )
                 ],
                 "model_used": "error_handler",
+                "events": state.get("events", []) + [event],
             }
 
         def route_after_process(state: AgentState) -> str:
             """Decide what to do after primary model attempt."""
+
             if state.get("error") is None:
                 return "done"
             elif state["retry_count"] < self.max_retries:
@@ -228,6 +208,7 @@ class ProductionAgent:
                 "error": None,
                 "retry_count": 0,
                 "model_used": "",
+                "events": [],
             }
         )
 
@@ -235,4 +216,5 @@ class ProductionAgent:
             "response": result["messages"][-1].content,
             "model_used": result.get("model_used", "unknown"),
             "error": result.get("error"),
+            "events": result.get("events", []),
         }
