@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 # === Structured JSON Logger ===
 
+
 class JSONFormatter(logging.Formatter):
     """Format log records as JSON for log aggregation (ELK, Datadog, etc.)."""
 
@@ -28,7 +29,8 @@ class JSONFormatter(logging.Formatter):
         if hasattr(record, "extra_data"):
             log_obj.update(record.extra_data)
         return json.dumps(log_obj)
-    
+
+
 def get_logger(name: str = "agent-loophole-api") -> logging.Logger:
     """Create a structured JSON logger."""
     logger = logging.getLogger(name)
@@ -40,10 +42,10 @@ def get_logger(name: str = "agent-loophole-api") -> logging.Logger:
         logger.setLevel(logging.INFO)
 
     return logger
-    
 
 
 # === Metrics Collector ===
+
 
 class MetricsCollector:
     """
@@ -89,18 +91,15 @@ class MetricsCollector:
     def summary(self) -> dict:
         """Compute summary metrics."""
         avg_latency = (
-            self._latency_sum / self._latency_count
-            if self._latency_count > 0 else 0.0
+            self._latency_sum / self._latency_count if self._latency_count > 0 else 0.0
         )
         error_rate = (
             self._errors_total / self._requests_total
-            if self._requests_total > 0 else 0.0
+            if self._requests_total > 0
+            else 0.0
         )
         cache_total = self._cache_hits + self._cache_misses
-        cache_hit_rate = (
-            self._cache_hits / cache_total
-            if cache_total > 0 else 0.0
-        )
+        cache_hit_rate = self._cache_hits / cache_total if cache_total > 0 else 0.0
 
         return {
             "total_requests": self._requests_total,
@@ -115,6 +114,7 @@ class MetricsCollector:
 
 # === Request Timer (utility) ===
 
+
 class RequestTimer:
     """Context manager for timing requests."""
 
@@ -124,8 +124,8 @@ class RequestTimer:
 
     def __exit__(self, *args):
         self.elapsed_ms = (time.time() - self.start) * 1000
-        
-        
+
+
 # uv run python -c "
 # from app.monitoring import get_logger, MetricsCollector, RequestTimer
 # import time

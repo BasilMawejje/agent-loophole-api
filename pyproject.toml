@@ -1,7 +1,7 @@
 [project]
 name = "agent-loophole-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "agent loophole api"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -15,6 +15,7 @@ dependencies = [
     "python-dotenv>=1.2.1",
     "slowapi>=0.1.9",
     "uvicorn>=0.41.0",
+    "langchain-mcp-adapters",
 ]
 
 [dependency-groups]

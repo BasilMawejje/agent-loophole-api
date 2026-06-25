@@ -2,8 +2,18 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# Install Node.js & npm (Required for Node-based MCP servers)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends nodejs npm curl && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
 # Create non-root user early so we can own /app
 RUN useradd --create-home appuser && chown appuser:appuser /app
+
+# Configure a writable global npm cache directory for our non-root user
+# Without this, npx will crash when trying to install @modelcontextprotocol/server-slack
+RUN mkdir -p /home/appuser/.npm && chown -R appuser:appuser /home/appuser/.npm
 
 # Install uv (fast Python package manager)
 RUN pip install uv

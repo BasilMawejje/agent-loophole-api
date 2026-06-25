@@ -11,6 +11,8 @@ Wires together:
 - Health checks
 """
 
+from datetime import datetime, timezone
+import socket
 import time
 import os
 from contextlib import asynccontextmanager
@@ -25,13 +27,19 @@ from dotenv import load_dotenv
 
 from app.config import get_settings
 from app.models import (
-    ChatRequest, ChatResponse,
-    HealthResponse, MetricsResponse, ErrorResponse,
+    ChatRequest,
+    ChatResponse,
+    HealthResponse,
+    MetricsResponse,
+    ErrorResponse,
 )
 from app.security import SecurityPipeline
 from app.cache import ResponseCache
 from app.monitoring import get_logger, MetricsCollector, RequestTimer
 from app.agent import ProductionAgent
+
+from app.observability.notifier import Notifier
+from app.mcp_servers.alerts import init_mcp_servers
 
 load_dotenv()
 
@@ -40,10 +48,13 @@ security: SecurityPipeline = None
 cache: ResponseCache = None
 metrics: MetricsCollector = None
 agent: ProductionAgent = None
+notifier: Notifier = None
+mcp_clients = None
 logger = get_logger()
 
 
 # === Lifespan (startup/shutdown) ===
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -51,21 +62,37 @@ async def lifespan(app: FastAPI):
     Initialize all components on startup, clean up on shutdown.
     This is the modern FastAPI pattern (replaces @app.on_event).
     """
-    global security, cache, metrics, agent
+    global security, cache, metrics, agent, notifier, mcp_clients
 
     settings = get_settings()
 
-    logger.info("Starting production API...", extra={"extra_data": {
-        "environment": settings.app_env,
-        "primary_model": settings.primary_model,
-        "tracing_enabled": settings.langsmith_tracing_v2,
-    }})
+    logger.info(
+        "Starting production API...",
+        extra={
+            "extra_data": {
+                "environment": settings.app_env,
+                "primary_model": settings.primary_model,
+                "tracing_enabled": settings.langsmith_tracing_v2,
+            }
+        },
+    )
+
+    # === Initialize & Spin Up Slack MCP Server ===
+    try:
+        mcp_clients, tools = await init_mcp_servers(logger)
+        notifier = Notifier(tools)
+    except Exception as mcp_err:
+        logger.error(f"MCP init failed: {mcp_err}")
+        tools = []
+        mcp_clients = None
+        notifier = Notifier([])
 
     # Initialize components
     security = SecurityPipeline()
     cache = ResponseCache(ttl_seconds=settings.cache_ttl_seconds)
     metrics = MetricsCollector()
-    agent = ProductionAgent()
+
+    agent = ProductionAgent(tools=tools)
 
     logger.info("All components initialized. Ready to serve requests.")
 
@@ -73,8 +100,13 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down...", extra={"extra_data": metrics.summary})
-    
-    
+
+    # === Gracefully stop the background MCP processes ===
+    if mcp_clients:
+        logger.info("Stopping background MCP processes...")
+        # MultiServerMCPClient handles closing subprocesses when context is cleared/dropped
+
+
 # === Rate Limiter Setup ===
 limiter = Limiter(key_func=get_remote_address)
 
@@ -90,12 +122,18 @@ app.state.limiter = limiter
 
 # === Exception Handlers ===
 
+
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     """Handle rate limit exceeded errors."""
-    logger.warning("Rate limit exceeded", extra={"extra_data": {
-        "client_ip": get_remote_address(request),
-    }})
+    logger.warning(
+        "Rate limit exceeded",
+        extra={
+            "extra_data": {
+                "client_ip": get_remote_address(request),
+            }
+        },
+    )
     return JSONResponse(
         status_code=429,
         content={
@@ -103,11 +141,12 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
             "detail": "Too many requests. Please slow down.",
         },
     )
-    
+
 
 # =============================================
 # ENDPOINTS
 # =============================================
+
 
 @app.post("/chat", response_model=ChatResponse)
 @limiter.limit(get_settings().rate_limit)
@@ -132,23 +171,33 @@ async def chat(request: Request, body: ChatRequest):
         security_notes.extend(notes)
 
         if not is_allowed:
-            logger.warning("Request blocked by security", extra={"extra_data": {
-                "reason": notes,
-                "thread_id": body.thread_id,
-            }})
+            logger.warning(
+                "Request blocked by security",
+                extra={
+                    "extra_data": {
+                        "reason": notes,
+                        "thread_id": body.thread_id,
+                    }
+                },
+            )
             metrics.record_request(latency_ms=0, error=True)
             raise HTTPException(
                 status_code=400,
-                detail="Your message was blocked by our security filters."
+                detail="Your message was blocked by our security filters.",
             )
 
         # ---- Step 2: Cache Lookup ----
         cached_response = cache.get(cleaned_message)
         if cached_response is not None:
             metrics.record_request(latency_ms=0, cache_hit=True)
-            logger.info("Cache hit", extra={"extra_data": {
-                "thread_id": body.thread_id,
-            }})
+            logger.info(
+                "Cache hit",
+                extra={
+                    "extra_data": {
+                        "thread_id": body.thread_id,
+                    }
+                },
+            )
             return ChatResponse(
                 response=cached_response,
                 thread_id=body.thread_id,
@@ -160,15 +209,46 @@ async def chat(request: Request, body: ChatRequest):
         # ---- Step 3: Invoke LangGraph Agent ----
         try:
             result = agent.invoke(cleaned_message)
+
+            events = result.get("events", [])
+            for event in events:
+                if notifier is not None and event.get("type") == "slack_alert":
+                    notifier.send_slack_async(
+                        channel="engineering-alerts",
+                        text=event["message"],
+                    )
         except Exception as e:
-            logger.error(f"Agent invocation failed: {e}", extra={"extra_data": {
-                "thread_id": body.thread_id,
-                "error": str(e),
-            }})
+            logger.error(
+                f"Agent invocation failed: {e}",
+                extra={
+                    "extra_data": {
+                        "thread_id": body.thread_id,
+                        "error": str(e),
+                    }
+                },
+            )
+
+            if notifier is not None:
+                notifier.send_slack_async(
+                    channel="engineering-alerts",
+                    text=(
+                        "🚨 *Agent Invocation Failed* 🚨\n"
+                        f"*Timestamp:* {datetime.now(timezone.utc).isoformat()}\n"
+                        f"*Environment:* {os.getenv('APP_ENV', 'unknown')}\n"
+                        f"*Service:* agent-api\n"
+                        f"*Host:* {socket.gethostname()}\n"
+                        f"*Thread ID:* {body.thread_id}\n"
+                        f"*Exception Type:* {type(e).__name__}\n"
+                        f"*Error:* `{str(e)}`\n"
+                        f"*User Message:* ```{cleaned_message[:500]}```"
+                    ),
+                )
+
             metrics.record_request(latency_ms=0, error=True)
+
             raise HTTPException(
                 status_code=500,
-                detail="An error occurred while processing your request."
+                detail="An error occurred while processing your request.",
             )
 
         response_text = result["response"]
@@ -193,16 +273,26 @@ async def chat(request: Request, body: ChatRequest):
     )
 
     if security_notes:
-        logger.info("Security notes", extra={"extra_data": {
-            "notes": security_notes,
-            "thread_id": body.thread_id,
-        }})
+        logger.info(
+            "Security notes",
+            extra={
+                "extra_data": {
+                    "notes": security_notes,
+                    "thread_id": body.thread_id,
+                }
+            },
+        )
 
-    logger.info("Request completed", extra={"extra_data": {
-        "thread_id": body.thread_id,
-        "model_used": model_used,
-        "latency_ms": round(timer.elapsed_ms, 2),
-    }})
+    logger.info(
+        "Request completed",
+        extra={
+            "extra_data": {
+                "thread_id": body.thread_id,
+                "model_used": model_used,
+                "latency_ms": round(timer.elapsed_ms, 2),
+            }
+        },
+    )
 
     return ChatResponse(
         response=validated_response,
@@ -212,6 +302,7 @@ async def chat(request: Request, body: ChatRequest):
         processing_time_ms=round(timer.elapsed_ms, 2),
         security_notes=security_notes,
     )
+
 
 @app.get("/health", response_model=HealthResponse)
 async def health():
