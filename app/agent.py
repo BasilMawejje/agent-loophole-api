@@ -9,7 +9,7 @@ from typing_extensions import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 
-# from langchain_openai import ChatOpenAI
+from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 from langsmith import traceable
@@ -43,27 +43,48 @@ class ProductionAgent:
     - Local Ollama fallback routing (Zero inference cost)
     - Predictable deterministic flow
     - Programmatic, zero-hallucination Slack alerts via MCP
+    - Production LangGraph agent with dynamic engine switching:
+        - Production (APP_ENV=production): Uses vLLM via ChatOpenAI
+        - Development (APP_ENV=development): Uses Ollama via ChatOllama
     """
 
     def __init__(self, tools: list = None):
         settings = get_settings()
 
-        self.primary_llm = ChatOllama(
-            model=settings.primary_model,
-            temperature=0,
-            timeout=30,
-            max_retries=0,  # We handle retries ourselves
-            base_url="http://ollama_development_service:114343",
-            # api_key=settings.openai_api_key,
-        )
-        self.fallback_llm = ChatOllama(
-            model=settings.fallback_model,
-            temperature=0,
-            timeout=30,
-            max_retries=0,
-            base_url="http://ollama_development_service:11434",
-            # api_key=settings.openai_api_key,
-        )
+        is_production = getattr(settings, "app_env", "development").lower() == "production"
+
+        if is_production:
+            self.primary_llm = ChatOpenAI(
+                model=settings.production_primary_model,
+                temperature=0,
+                timeout=30,
+                max_retries=0,
+                openai_api_key=settings.openai_api_key,
+                openai_api_base="http://vllm_service:8000/v1",
+            )
+            self.fallback_llm = ChatOpenAI(
+                model=settings.production_fallback_model,
+                temperature=0,
+                timeout=30,
+                max_retries=0,
+                openai_api_key=settings.openai_api_key,
+                openai_api_base="http://vllm_service:8000/v1",
+            )
+        else:
+            self.primary_llm = ChatOllama(
+                model=settings.development_primary_model,
+                temperature=0,
+                timeout=30,
+                max_retries=0,  # We handle retries ourselves
+                base_url="http://ollama_development_service:11434",
+            )
+            self.fallback_llm = ChatOllama(
+                model=settings.development_fallback_model,
+                temperature=0,
+                timeout=30,
+                max_retries=0,
+                base_url="http://ollama_development_service:11434",
+            )
         self.max_retries = settings.max_retries
         self.graph = self._build_graph()
 

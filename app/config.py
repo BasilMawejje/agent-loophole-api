@@ -14,9 +14,12 @@ load_dotenv()
 
 class Settings(BaseSettings):
     # LLM Configuration
-    # openai_api_key: str
-    primary_model: str = "gemma3:1b"
-    fallback_model: str = "gemma3:4b"
+    openai_api_key: str
+    development_primary_model: str = "gemma3:1b"
+    development_fallback_model: str = "gemma3:4b"
+
+    production_primary_model: str = "gemma3:1b"
+    production_fallback_model: str = "gemma3:4b"
 
     # LangSmith
     langsmith_tracing_v2: bool = False
