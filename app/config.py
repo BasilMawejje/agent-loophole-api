@@ -7,6 +7,7 @@ Everything is validated as startup.
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from typing import Literal
 
 # Load .env into os.environ so LangChain/LangSmith SDK can read tracing config
 load_dotenv()
@@ -18,8 +19,8 @@ class Settings(BaseSettings):
     development_primary_model: str = "gemma3:1b"
     development_fallback_model: str = "gemma3:4b"
 
-    production_primary_model: str = "gemma3:1b"
-    production_fallback_model: str = "gemma3:4b"
+    production_primary_model: Literal["google/gemma-2-2b-it", "google/gemma-2-9b-it"] = "google/gemma-2-2b-it"
+    production_fallback_model: Literal["google/gemma-2-2b-it", "google/gemma-2-9b-it"] = "google/gemma-2-9b-it"
 
     # LangSmith
     langsmith_tracing_v2: bool = False
