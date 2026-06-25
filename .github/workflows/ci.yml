@@ -20,6 +20,7 @@ jobs:
         echo "APP_ENV=ci" > .env
         echo "LOG_LEVEL=DEBUG" >> .env
         echo "OLLAMA_HOST=http://ollama_development_service:11434" >> .env
+        echo "OPENAI_API_KEY=sk-test-dummy-key-for-ci" >> .env
 
     # 2. Stand up your Docker Compose stack (Ollama + App)
     - name: Start Docker Compose Stack
