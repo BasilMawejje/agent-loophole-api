@@ -5,6 +5,11 @@ terraform {
             source = "xRizur/dockercompose"
             version = "~> 1.1"
         }
+
+        local = {
+            source = "hashicorp/local"
+            version = "~> 2.4"
+        }
     }
 }
 
