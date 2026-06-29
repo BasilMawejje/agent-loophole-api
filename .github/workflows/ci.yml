@@ -42,7 +42,9 @@ jobs:
     # and isolation environment inside GitHub's runner logs.
     - name: Run Pytest in Container
       run: |
-        docker compose run --rm -v ${{ github.workspace }}:/app agent-api bash -c "
-          pip install pytest langsmith && 
-          python -m pytest tests -v
+        docker compose cp tests/ agent-api:/app/tests
+        
+        docker compose exec -T agent-api bash -c "
+          uv pip install -e '.[dev]' && 
+          uv run pytest tests -v
         "

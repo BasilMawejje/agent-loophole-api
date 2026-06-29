@@ -23,3 +23,7 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.0.2",
 ]
+
+# === Fixes the CI package discovery error ===
+[tool.setuptools.packages.find]
+include = ["app*"]  # Force setuptools to only discover the app directory
