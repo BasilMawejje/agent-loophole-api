@@ -71,7 +71,7 @@ async def lifespan(app: FastAPI):
         extra={
             "extra_data": {
                 "environment": settings.app_env,
-                "primary_model": settings.primary_model,
+                "primary_model": settings.development_primary_model,
                 "tracing_enabled": settings.langsmith_tracing_v2,
             }
         },

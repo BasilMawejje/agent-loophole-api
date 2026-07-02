@@ -1,0 +1,69 @@
+services:
+  # 1. Primary Model Service (Gemma 2 2B)
+  vllm-primary:
+    image: vllm/vllm-openai:latest
+    container_name: vllm_primary
+    ipc: host # Crucial for production performance and stability
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "8010:8000"
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    # Lower VRAM footprint allows this to comfortably share a GPU if needed
+    command: >
+      --model google/gemma-2-2b-it
+      --served-model-name google/gemma-2-2b-it
+      --gpu-memory-utilization 0.35
+      --max-model-len 2048
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/models"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  # 2. Fallback Model Service (Gemma 2 9B)
+  vllm-fallback:
+    image: vllm/vllm-openai:latest
+    container_name: vllm_fallback
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "8011:8000" # Map to a different host port (8011)
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    # Needs a higher memory utilization ceiling to hold the 9B parameter weights
+    command: >
+      --model google/gemma-2-9b-it
+      --served-model-name google/gemma-2-9b-it
+      --gpu-memory-utilization 0.55
+      --max-model-len 2048
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/models"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  # 3. Your API Service
+  agent-api:
+    # (Rest of your configuration here)
+    depends_on:
+      vllm-primary:
+        condition: service_healthy
+      vllm-fallback:
+        condition: service_healthy
