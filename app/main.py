@@ -24,6 +24,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from langsmith import traceable
 from dotenv import load_dotenv
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.config import get_settings
 from app.models import (
@@ -118,7 +119,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.state.limiter = limiter
-
 
 # === Exception Handlers ===
 
@@ -324,8 +324,8 @@ async def health():
     )
 
 
-@app.get("/metrics", response_model=MetricsResponse)
-async def get_metrics():
+@app.get("/system-diagnostics", response_model=MetricsResponse)
+async def get_system_diagnostics():
     """Metrics for monitoring dashboards."""
     summary = metrics.summary
     return MetricsResponse(**summary)
@@ -335,3 +335,5 @@ async def get_metrics():
 async def cache_stats():
     """Cache performance statistics."""
     return cache.stats
+
+Instrumentator().instrument(app).expose(app, endpoint="/metrics")

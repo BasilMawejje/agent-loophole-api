@@ -22,13 +22,15 @@ class Settings(BaseSettings):
     production_primary_model: Literal[
         "Qwen/Qwen2.5-0.5B-Instruct", 
         "Qwen/Qwen2.5-1.5B-Instruct",
-        "google/gemma-2-2b-it"
+        "google/gemma-2-2b-it",
+        "google/gemma-2-9b-it"
     ] = "Qwen/Qwen2.5-1.5B-Instruct"
 
     production_fallback_model: Literal[
         "Qwen/Qwen2.5-0.5B-Instruct", 
         "Qwen/Qwen2.5-1.5B-Instruct",
-        "google/gemma-2-2b-it"
+        "google/gemma-2-2b-it",
+        "google/gemma-2-9b-it"
     ] = "Qwen/Qwen2.5-0.5B-Instruct"
 
     # LangSmith

@@ -153,7 +153,7 @@ class ProductionAgent:
                     "1. Check Ollama container health\n"
                     "2. Verify internal Docker DNS resolution\n"
                     "3. Inspect recent deployments or config changes\n"
-                    "4. Check /metrics and logs for retry patterns\n"
+                    "4. Check /system-diagnostics and logs for retry patterns\n"
                 ),
                 "level": "error",
                 "context": {
