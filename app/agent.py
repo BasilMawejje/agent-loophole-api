@@ -59,16 +59,16 @@ class ProductionAgent:
                 temperature=0,
                 timeout=30,
                 max_retries=0,
-                openai_api_key=settings.openai_api_key,
-                openai_api_base="http://vllm_service:8000/v1",
+                openai_api_key="not-needed-for-local-vllm",
+                openai_api_base="http://inference-gateway.default.svc.cluster.local/v1",
             )
             self.fallback_llm = ChatOpenAI(
                 model=settings.production_fallback_model,
                 temperature=0,
                 timeout=30,
                 max_retries=0,
-                openai_api_key=settings.openai_api_key,
-                openai_api_base="http://vllm_service:8000/v1",
+                openai_api_key="not-needed-for-local-vllm",
+                openai_api_base="http://inference-gateway.default.svc.cluster.local/v1",
             )
         else:
             self.primary_llm = ChatOllama(

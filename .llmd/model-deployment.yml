@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-model-server
+  labels:
+    app: llm-production-pool
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llm-production-pool
+  template:
+    metadata:
+      labels:
+        app: llm-production-pool
+    spec:
+      containers:
+      # This container waits for the file, then runs the server
+      - name: model-server
+        image: ghcr.io/ggml-org/llama.cpp:server
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            echo "Waiting for model file to be uploaded to /models/..."
+            while [ ! -f /models/qwen2.5-0.5b-instruct-q5_k_m.gguf ]; do
+              sleep 5
+            done
+            echo "File detected. Starting llama-server..."
+            /app/llama-server -m /models/qwen2.5-0.5b-instruct-q5_k_m.gguf --host 0.0.0.0 --port 8000 --threads 1 --ctx-size 1024
+        volumeMounts:
+        - name: model-storage
+          mountPath: /models
+        resources:
+          limits:
+            memory: "2Gi" # Adjust based on your available RAM
+      
+      # This sidecar container keeps the Pod running while you upload the file
+      - name: downloader
+        image: alpine
+        command: ["/bin/sh", "-c", "sleep infinity"]
+        volumeMounts:
+        - name: model-storage
+          mountPath: /models
+
+      volumes:
+      - name: model-storage
+        emptyDir: {}
+
+# cat qwen2.5-0.5b-instruct-q5_k_m.gguf | kubectl exec -i $(kubectl get pod -l app=llm-production-pool -o jsonpath='{.items[0].metadata.name}') --container downloader -- sh -c "cat > /models/qwen2.5-0.5b-instruct-q5_k_m.gguf"

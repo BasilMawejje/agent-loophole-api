@@ -19,8 +19,17 @@ class Settings(BaseSettings):
     development_primary_model: str = "gemma3:1b"
     development_fallback_model: str = "gemma3:4b"
 
-    production_primary_model: Literal["google/gemma-2-2b-it", "google/gemma-2-9b-it"] = "google/gemma-2-2b-it"
-    production_fallback_model: Literal["google/gemma-2-2b-it", "google/gemma-2-9b-it"] = "google/gemma-2-9b-it"
+    production_primary_model: Literal[
+        "Qwen/Qwen2.5-0.5B-Instruct", 
+        "Qwen/Qwen2.5-1.5B-Instruct",
+        "google/gemma-2-2b-it"
+    ] = "Qwen/Qwen2.5-1.5B-Instruct"
+
+    production_fallback_model: Literal[
+        "Qwen/Qwen2.5-0.5B-Instruct", 
+        "Qwen/Qwen2.5-1.5B-Instruct",
+        "google/gemma-2-2b-it"
+    ] = "Qwen/Qwen2.5-0.5B-Instruct"
 
     # LangSmith
     langsmith_tracing_v2: bool = False
