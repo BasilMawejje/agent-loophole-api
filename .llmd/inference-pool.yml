@@ -1,0 +1,17 @@
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: llm-production-pool
+spec:
+  # The selector must be a LabelSelector object with matchLabels
+  selector:
+    matchLabels:
+      app: llm-production-pool
+  targetPorts:
+    - number: 8000
+  # Ensure endpointPickerRef is correctly defined as an object
+  endpointPickerRef:
+    name: llm-epp
+    port: 
+      number: 9002
+    failureMode: FailOpen

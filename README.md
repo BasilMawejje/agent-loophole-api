@@ -8,7 +8,7 @@ Production-Ready FastAPI + LangGraph Application built for secure, resilient, an
 - Integrated security pipeline (input sanitization, PII masking, output validation).
 - Response caching layer with automated TTL management to reduce LLM costs.
 - Rate limiting protection (`slowapi`) configured per endpoint.
-- Production agent invocation wrapper with structured logging, request timing profiling, and custom telemetry metrics (`/metrics`).
+- Production agent invocation wrapper with structured logging, request timing profiling, and custom telemetry metrics (`/system-diagnostics`).
 - Native LangSmith tracing support via `@traceable` hooks.
 - Container infrastructure controls wired into a local `Makefile`.
 

@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-app
+  template:
+    metadata:
+      labels:
+        app: agent-app
+    spec:
+      # Matching the user created in your Dockerfile
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+      - name: agent-api
+        # This matches the build context implied by your Dockerfile
+        image: agent-api:latest
+        imagePullPolicy: Never
+        env:
+        - name: APP_ENV
+          value: "production"
+        # As configured in your agent.py
+        - name: OPENAI_API_BASE
+          value: "http://inference-gateway.default.svc.cluster.local/v1"
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-secrets
+              key: openai-api-key
+        - name: SLACK_MCP_XOXP_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: slack-secrets
+              key: SLACK_MCP_XOXP_TOKEN
+        - name: SLACK_MCP_XOXB_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: slack-secrets
+              key: SLACK_MCP_XOXB_TOKEN
+        ports:
+        - containerPort: 8000
+        # Reflecting the startup path in your Dockerfile CMD
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 60
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3

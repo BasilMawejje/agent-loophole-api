@@ -1,0 +1,35 @@
+grafana:
+  adminPassword: ""
+  persistence:
+    enabled: false
+    size: 5Gi
+  resources:
+    limits:
+      memory: 256Mi
+    requests:
+      memory: 128Mi
+
+prometheus:
+  prometheusSpec:
+    resources:
+      requests:
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    
+    retention: "6h"
+    scrapeInterval: "1m"
+    evaluationInterval: "1m"
+    
+    storageSpec:
+      emptyDir: {}
+
+    serviceMonitorSelector: {}
+    podMonitorSelector: {}
+              
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    
+    # Explicitly disable Thanos to avoid validation errors
+    thanos:
+      image: ""
