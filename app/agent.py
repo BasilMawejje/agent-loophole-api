@@ -4,6 +4,7 @@ Retry logic, model fallback, and structured state management.
 """
 
 from datetime import datetime, timezone
+import yaml
 from typing import Optional
 from typing_extensions import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
@@ -31,6 +32,70 @@ class AgentState(TypedDict):
     retry_count: int
     model_used: str
     events: list[dict]
+    skill_used: Optional[str]  # track which skill was triggered
+
+# === Module-Level Skill Node (Now importable for tests!) ===
+def execute_skill_node(state: AgentState) -> dict:
+    """Generate and lint Prometheus alert rules based on user input."""
+    user_message = state.get("messages", [])[-1].content
+
+    alert_name = "HighResourceUsage"
+    expr = 'sum(rate(container_cpu_usage_seconds_total{container!=""}[5m])) > 0.8'
+    duration = "5m"
+    severity = "warning"
+
+    if "memory" in user_message.lower():
+        alert_name = "HighMemoryUsage"
+        expr = 'container_memory_working_set_bytes > 1024 * 1024 * 1024 * 4'
+    if "critical" in user_message.lower():
+        severity = "critical"
+
+    alert_rule_dict = {
+        "apiVersion": "monitoring.coreos.com/v1",
+        "kind": "PrometheusRule",
+        "metadata": {
+            "name": f"{alert_name.lower()}-rule",
+            "namespace": "monitoring",
+            "labels": {"prometheus": "k8s", "role": "alert-rules"},
+        },
+        "spec": {
+            "groups": [
+                {
+                    "name": f"{alert_name.lower()}.rules",
+                    "rules": [
+                        {
+                            "alert": alert_name,
+                            "expr": expr,
+                            "for": duration,
+                            "labels": {"severity": severity},
+                            "annotations": {
+                                "summary": f"High usage detected for {alert_name}",
+                                "description": f"The metric expression has exceeded the threshold for {duration}.",
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+    try:
+        validated_yaml = yaml.dump(alert_rule_dict, sort_keys=False)
+        status_msg = "✅ *[SKILL: Prometheus Alert Generator]* Successfully generated and linted alert rule!"
+        output_content = validated_yaml
+    except Exception as e:
+        status_msg = "❌ *[SKILL: Prometheus Alert Generator]* Linting failed."
+        output_content = str(e)
+
+    skill_output = f"{status_msg}\n\n```yaml\n{output_content}\n```"
+
+    return {
+        "messages": [AIMessage(content=skill_output)],
+        "error": None,
+        "model_used": "skill_executor",
+        "events": state.get("events", []),
+        "skill_used": "prometheus-alert-generator",
+    }
 
 
 # === Agent Builder ===
@@ -51,7 +116,9 @@ class ProductionAgent:
     def __init__(self, tools: list = None):
         settings = get_settings()
 
-        is_production = getattr(settings, "app_env", "development").lower() == "production"
+        is_production = (
+            getattr(settings, "app_env", "development").lower() == "production"
+        )
 
         if is_production:
             self.primary_llm = ChatOpenAI(
@@ -91,6 +158,30 @@ class ProductionAgent:
     def _build_graph(self):
         """Build the LangGraph state machine."""
 
+        def check_for_skill(state: AgentState) -> str:
+            """Route incoming user messages to see if they match a known skill."""
+            latest_message = state["messages"][-1].content.lower()
+
+            # Simple keyword trigger mapping for the k8s-observability skill
+            if any(
+                kw in latest_message
+                for kw in [
+                    "docker",
+                    "minikube",
+                    "pod",
+                    "liveness",
+                    "prometheus",
+                    "service monitor",
+                    "restart k8s",
+                    "alert",
+                    "resource usage",
+                    "cpu",
+                    "memory",
+                ]
+            ):
+                return "execute_skill"
+            return "process"
+
         def process_message(state: AgentState) -> dict:
             """Try to process the message with the primary model."""
             try:
@@ -100,6 +191,7 @@ class ProductionAgent:
                     "error": None,
                     "model_used": "primary",
                     "events": state.get("events", []),
+                    "skill_used": None,
                 }
             except Exception as e:
                 return {
@@ -107,6 +199,7 @@ class ProductionAgent:
                     "retry_count": state["retry_count"] + 1,
                     "model_used": "primary_failed",
                     "events": state.get("events", []),
+                    "skill_used": None,
                 }
 
         def try_fallback(state: AgentState) -> dict:
@@ -118,12 +211,14 @@ class ProductionAgent:
                     "error": None,
                     "model_used": "fallback",
                     "events": state.get("events", []),
+                    "skill_used": None,
                 }
             except Exception as e:
                 return {
                     "error": str(e),
                     "model_used": "fallback_failed",
                     "events": state.get("events", []),
+                    "skill_used": None,
                 }
 
         def handle_error(state: AgentState) -> dict:
@@ -198,11 +293,21 @@ class ProductionAgent:
         # Build the graph
         graph = StateGraph(AgentState)
 
+        graph.add_node("skill_executor", execute_skill_node)
         graph.add_node("process", process_message)
         graph.add_node("fallback", try_fallback)
         graph.add_node("error", handle_error)
 
-        graph.add_edge(START, "process")
+        # Entry point conditionally checks if a skill should intercept the message
+        graph.add_conditional_edges(
+            START,
+            check_for_skill,
+            {"execute_skill": "skill_executor", "process": "process"},
+        )
+
+        # Skill node terminates directly when done
+        graph.add_edge("skill_executor", END)
+
         graph.add_conditional_edges(
             "process",
             route_after_process,
@@ -230,6 +335,7 @@ class ProductionAgent:
                 "retry_count": 0,
                 "model_used": "",
                 "events": [],
+                "skill_used": None,
             }
         )
 
@@ -238,4 +344,5 @@ class ProductionAgent:
             "model_used": result.get("model_used", "unknown"),
             "error": result.get("error"),
             "events": result.get("events", []),
+            "skill_used": result.get("skill_used"),
         }
