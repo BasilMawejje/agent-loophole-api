@@ -17,6 +17,7 @@ dependencies = [
     "uvicorn>=0.41.0",
     "langchain-mcp-adapters",
     "prometheus-fastapi-instrumentator",
+    "PyYAML",
 ]
 
 [dependency-groups]

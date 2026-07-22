@@ -336,4 +336,5 @@ async def cache_stats():
     """Cache performance statistics."""
     return cache.stats
 
+
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")

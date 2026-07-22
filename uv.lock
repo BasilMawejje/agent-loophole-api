@@ -17,6 +17,7 @@ dependencies = [
     { name = "prometheus-fastapi-instrumentator" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "slowapi" },
     { name = "uvicorn" },
 ]
@@ -39,6 +40,7 @@ requires-dist = [
     { name = "prometheus-fastapi-instrumentator" },
     { name = "pydantic-settings", specifier = ">=2.13.1" },
     { name = "python-dotenv", specifier = ">=1.2.1" },
+    { name = "pyyaml" },
     { name = "slowapi", specifier = ">=0.1.9" },
     { name = "uvicorn", specifier = ">=0.41.0" },
 ]
